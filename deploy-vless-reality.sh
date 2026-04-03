@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./deploy-vless-reality.sh --host <server-ip> [options]
+
+Options:
+  --host <ip-or-hostname>       Target server address for SSH and node output.
+  --user <ssh-user>             SSH user. Default: root
+  --ssh-port <port>             SSH port. Default: 22
+  --server-address <address>    Address written into the client node. Default: same as --host
+  --sni <domain>                REALITY serverName / SNI. Default: www.microsoft.com
+  --dest <host:port>            REALITY dest. Default: www.microsoft.com:443
+  --client-name <name>          Node name in generated outputs. Default: QJ-Reality
+  --output-dir <dir>            Local directory for generated files. Default: ./artifacts
+  --skip-loopback-test          Skip remote loopback proxy verification.
+  --help                        Show this help.
+
+Examples:
+  ./deploy-vless-reality.sh --host 64.186.234.20
+  ./deploy-vless-reality.sh --host 64.186.234.20 --client-name MyNode --sni www.microsoft.com
+EOF
+}
+
+log() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+die() {
+  printf 'Error: %s\n' "$*" >&2
+  exit 1
+}
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+shell_quote() {
+  printf "%q" "$1"
+}
+
+urlencode() {
+  local input="$1"
+  local output=""
+  local i char hex
+
+  for ((i = 0; i < ${#input}; i++)); do
+    char="${input:i:1}"
+    case "$char" in
+      [a-zA-Z0-9.~_-])
+        output+="$char"
+        ;;
+      *)
+        printf -v hex '%%%02X' "'$char"
+        output+="$hex"
+        ;;
+    esac
+  done
+
+  printf '%s' "$output"
+}
+
+HOST=""
+SSH_USER="root"
+SSH_PORT="22"
+SERVER_ADDRESS=""
+REALITY_SERVER_NAME="www.microsoft.com"
+REALITY_DEST="www.microsoft.com:443"
+CLIENT_NAME="QJ-Reality"
+OUTPUT_DIR="./artifacts"
+SKIP_LOOPBACK_TEST="0"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --host)
+      HOST="${2:-}"
+      shift 2
+      ;;
+    --user)
+      SSH_USER="${2:-}"
+      shift 2
+      ;;
+    --ssh-port)
+      SSH_PORT="${2:-}"
+      shift 2
+      ;;
+    --server-address)
+      SERVER_ADDRESS="${2:-}"
+      shift 2
+      ;;
+    --sni)
+      REALITY_SERVER_NAME="${2:-}"
+      shift 2
+      ;;
+    --dest)
+      REALITY_DEST="${2:-}"
+      shift 2
+      ;;
+    --client-name)
+      CLIENT_NAME="${2:-}"
+      shift 2
+      ;;
+    --output-dir)
+      OUTPUT_DIR="${2:-}"
+      shift 2
+      ;;
+    --skip-loopback-test)
+      SKIP_LOOPBACK_TEST="1"
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      die "Unknown option: $1"
+      ;;
+  esac
+done
+
+[[ -n "$HOST" ]] || {
+  usage
+  die "--host is required"
+}
+
+if [[ -z "$SERVER_ADDRESS" ]]; then
+  SERVER_ADDRESS="$HOST"
+fi
+
+require_cmd ssh
+require_cmd awk
+require_cmd sed
+require_cmd grep
+require_cmd mkdir
+
+SSH_TARGET="${SSH_USER}@${HOST}"
+SAFE_HOST="$(printf '%s' "$HOST" | tr '/:@' '___')"
+ARTIFACT_DIR="${OUTPUT_DIR%/}/${SAFE_HOST}"
+mkdir -p "$ARTIFACT_DIR"
+
+log "Connecting to ${SSH_TARGET}:${SSH_PORT} and deploying Xray REALITY"
+
+REMOTE_OUTPUT="$(
+  ssh -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_TARGET" \
+    "REALITY_SERVER_NAME=$(shell_quote "$REALITY_SERVER_NAME") REALITY_DEST=$(shell_quote "$REALITY_DEST") CLIENT_NAME=$(shell_quote "$CLIENT_NAME") bash -s --" <<'REMOTE_SCRIPT'
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update >/dev/null
+apt-get install -y --no-install-recommends curl ca-certificates unzip openssl uuid-runtime >/dev/null
+
+bash -lc "curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh | bash -s -- install" >/dev/null
+
+XRAY_BIN="/usr/local/bin/xray"
+CONFIG_PATH="/usr/local/etc/xray/config.json"
+DROPIN_DIR="/etc/systemd/system/xray.service.d"
+
+UUID="$("$XRAY_BIN" uuid)"
+X25519_OUTPUT="$("$XRAY_BIN" x25519)"
+PRIVATE_KEY="$(printf '%s\n' "$X25519_OUTPUT" | awk -F': ' '/PrivateKey:/ {print $2}')"
+PUBLIC_KEY="$(printf '%s\n' "$X25519_OUTPUT" | awk -F': ' '/Password \(PublicKey\):/ {print $2}')"
+SHORT_ID="$(openssl rand -hex 8)"
+BACKUP_PATH="${CONFIG_PATH}.bak.$(date +%Y%m%d%H%M%S)"
+
+if [[ -f "$CONFIG_PATH" ]]; then
+  cp -a "$CONFIG_PATH" "$BACKUP_PATH"
+fi
+
+cat >"$CONFIG_PATH" <<EOF
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "$UUID",
+            "flow": "xtls-rprx-vision"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "dest": "$REALITY_DEST",
+          "xver": 0,
+          "serverNames": [
+            "$REALITY_SERVER_NAME"
+          ],
+          "privateKey": "$PRIVATE_KEY",
+          "maxTimeDiff": 0,
+          "shortIds": [
+            "$SHORT_ID"
+          ]
+        }
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    },
+    {
+      "protocol": "blackhole",
+      "tag": "blocked"
+    }
+  ]
+}
+EOF
+
+id -u xray >/dev/null 2>&1 || useradd --system --home /var/lib/xray --shell /usr/sbin/nologin --create-home xray
+mkdir -p "$DROPIN_DIR"
+cat >"${DROPIN_DIR}/20-user.conf" <<'EOF'
+[Service]
+User=xray
+Group=xray
+EOF
+
+mkdir -p /var/log/xray
+chown -R xray:xray /var/log/xray
+
+"$XRAY_BIN" run -test -config "$CONFIG_PATH" >/dev/null
+systemctl daemon-reload
+systemctl enable --now xray >/dev/null
+systemctl restart xray
+
+printf 'UUID=%s\n' "$UUID"
+printf 'PUBLIC_KEY=%s\n' "$PUBLIC_KEY"
+printf 'SHORT_ID=%s\n' "$SHORT_ID"
+printf 'BACKUP_PATH=%s\n' "$BACKUP_PATH"
+printf 'XRAY_VERSION=%s\n' "$("$XRAY_BIN" version | head -n 1)"
+REMOTE_SCRIPT
+)"
+
+UUID=""
+PUBLIC_KEY=""
+SHORT_ID=""
+BACKUP_PATH=""
+XRAY_VERSION=""
+
+while IFS='=' read -r key value; do
+  case "$key" in
+    UUID) UUID="$value" ;;
+    PUBLIC_KEY) PUBLIC_KEY="$value" ;;
+    SHORT_ID) SHORT_ID="$value" ;;
+    BACKUP_PATH) BACKUP_PATH="$value" ;;
+    XRAY_VERSION) XRAY_VERSION="$value" ;;
+  esac
+done <<<"$REMOTE_OUTPUT"
+
+[[ -n "$UUID" && -n "$PUBLIC_KEY" && -n "$SHORT_ID" ]] || {
+  printf '%s\n' "$REMOTE_OUTPUT" >&2
+  die "Failed to parse deployment output"
+}
+
+VLESS_NAME="$(urlencode "$CLIENT_NAME")"
+VLESS_URL="vless://${UUID}@${SERVER_ADDRESS}:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SERVER_NAME}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=tcp&headerType=none#${VLESS_NAME}"
+
+cat >"${ARTIFACT_DIR}/mihomo-vless-reality.yaml" <<EOF
+proxies:
+  - name: "${CLIENT_NAME}"
+    type: vless
+    server: ${SERVER_ADDRESS}
+    port: 443
+    udp: true
+    uuid: ${UUID}
+    flow: xtls-rprx-vision
+    tls: true
+    servername: ${REALITY_SERVER_NAME}
+    client-fingerprint: chrome
+    skip-cert-verify: true
+    reality-opts:
+      public-key: ${PUBLIC_KEY}
+      short-id: ${SHORT_ID}
+    network: tcp
+EOF
+
+printf '%s\n' "$VLESS_URL" >"${ARTIFACT_DIR}/vless-reality.txt"
+
+cat >"${ARTIFACT_DIR}/deployment-summary.txt" <<EOF
+server=${SERVER_ADDRESS}
+ssh_target=${SSH_TARGET}
+ssh_port=${SSH_PORT}
+xray_version=${XRAY_VERSION}
+uuid=${UUID}
+public_key=${PUBLIC_KEY}
+short_id=${SHORT_ID}
+sni=${REALITY_SERVER_NAME}
+dest=${REALITY_DEST}
+backup_path=${BACKUP_PATH}
+EOF
+
+log "Verifying xray status and port 443"
+ssh -p "$SSH_PORT" "$SSH_TARGET" "systemctl is-active xray >/dev/null && ss -tulpn | awk '\$5 ~ /:443$/ || \$5 ~ /:443[^0-9]/ {found=1} END {exit found ? 0 : 1}'"
+
+if [[ "$SKIP_LOOPBACK_TEST" != "1" ]]; then
+  log "Running remote loopback test through the new REALITY node"
+  LOOPBACK_OUTPUT="$(
+    ssh -p "$SSH_PORT" "$SSH_TARGET" \
+      "UUID=$(shell_quote "$UUID") PUBLIC_KEY=$(shell_quote "$PUBLIC_KEY") SHORT_ID=$(shell_quote "$SHORT_ID") REALITY_SERVER_NAME=$(shell_quote "$REALITY_SERVER_NAME") SERVER_ADDRESS=$(shell_quote "$SERVER_ADDRESS") bash -s --" <<'REMOTE_TEST'
+set -euo pipefail
+
+TMP_CONFIG="/tmp/xray-client-test.json"
+cat >"$TMP_CONFIG" <<EOF
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [
+    {"listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"udp": false}}
+  ],
+  "outbounds": [
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "$SERVER_ADDRESS",
+            "port": 443,
+            "users": [
+              {"id": "$UUID", "encryption": "none", "flow": "xtls-rprx-vision"}
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "serverName": "$REALITY_SERVER_NAME",
+          "publicKey": "$PUBLIC_KEY",
+          "shortId": "$SHORT_ID",
+          "spiderX": "/"
+        }
+      }
+    }
+  ]
+}
+EOF
+
+cleanup() {
+  if [[ -n "${XRAY_TEST_PID:-}" ]]; then
+    kill "$XRAY_TEST_PID" >/dev/null 2>&1 || true
+    wait "$XRAY_TEST_PID" >/dev/null 2>&1 || true
+  fi
+  rm -f "$TMP_CONFIG"
+}
+trap cleanup EXIT
+
+(/usr/local/bin/xray run -config "$TMP_CONFIG" >/tmp/xray-client-test.log 2>&1) &
+XRAY_TEST_PID=$!
+
+for _ in 1 2 3 4 5; do
+  sleep 1
+  ss -tulpn | grep -q '127.0.0.1:10808' && break
+done
+
+curl --max-time 15 --socks5-hostname 127.0.0.1:10808 https://www.cloudflare.com/cdn-cgi/trace | sed -n '1,12p'
+REMOTE_TEST
+)"
+
+  printf '%s\n' "$LOOPBACK_OUTPUT" >"${ARTIFACT_DIR}/loopback-test.txt"
+fi
+
+log "Artifacts written to ${ARTIFACT_DIR}"
+printf '\nMihomo file: %s\n' "${ARTIFACT_DIR}/mihomo-vless-reality.yaml"
+printf 'VLESS URL:   %s\n' "$VLESS_URL"

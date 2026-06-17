@@ -24,6 +24,10 @@ Options:
   --dest <host:port>            REALITY dest. Default: www.microsoft.com:443
   --client-name <name>          Node name in generated outputs. Default: QJ-Reality
   --output-dir <dir>            Local directory for generated files. Default: ./artifacts
+  --mihomo-template <path>      Mihomo YAML template. Default: built-in template in repo
+  --shadowrocket-template <path>
+                                Shadowrocket config template. Default: built-in template in repo
+  --public-base-url <url>       Public base URL where generated artifacts will be hosted.
   --skip-qr-assets              Skip local QR code generation.
   --skip-loopback-test          Skip loopback proxy verification.
   --help                        Show this help.
@@ -32,6 +36,7 @@ Examples:
   ./deploy-vless-reality.sh
   ./deploy-vless-reality.sh --server-address 64.186.234.20
   ./deploy-vless-reality.sh --host 64.186.234.20
+  ./deploy-vless-reality.sh --public-base-url https://example.com/subs
 EOF
 }
 
@@ -152,6 +157,125 @@ To enable local QR generation next time, install one of:
 - python3 + pip
 EOF
   return 1
+}
+
+generate_mihomo_full_config() {
+  local template_path="$1"
+  local output_path="$2"
+  local dep_dir="$3"
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    cat >"${output_path}.note.txt" <<EOF
+Unable to render Mihomo full config from template automatically.
+Reason: python3 is not available.
+EOF
+    return 1
+  fi
+
+  if ! python3 - <<'PYTHON_CHECK' >/dev/null 2>&1
+import yaml
+PYTHON_CHECK
+  then
+    if ! python3 -m pip --version >/dev/null 2>&1; then
+      cat >"${output_path}.note.txt" <<EOF
+Unable to render Mihomo full config from template automatically.
+Reason: python3 is available, but pip/PyYAML is not.
+EOF
+      return 1
+    fi
+
+    rm -rf "$dep_dir"
+    mkdir -p "$dep_dir"
+    python3 -m pip install --disable-pip-version-check --quiet --target "$dep_dir" pyyaml >/dev/null 2>&1
+    export PYTHONPATH="$dep_dir${PYTHONPATH:+:$PYTHONPATH}"
+  fi
+
+  TEMPLATE_PATH="$template_path" \
+  OUTPUT_PATH="$output_path" \
+  CLIENT_NAME="$CLIENT_NAME" \
+  SERVER_ADDRESS="$SERVER_ADDRESS" \
+  UUID="$UUID" \
+  PUBLIC_KEY="$PUBLIC_KEY" \
+  SHORT_ID="$SHORT_ID" \
+  REALITY_SERVER_NAME="$REALITY_SERVER_NAME" \
+  python3 - <<'PYTHON_MIHOMO'
+import os
+import yaml
+
+template_path = os.environ["TEMPLATE_PATH"]
+output_path = os.environ["OUTPUT_PATH"]
+client_name = os.environ["CLIENT_NAME"]
+server_address = os.environ["SERVER_ADDRESS"]
+uuid = os.environ["UUID"]
+public_key = os.environ["PUBLIC_KEY"]
+short_id = os.environ["SHORT_ID"]
+server_name = os.environ["REALITY_SERVER_NAME"]
+
+with open(template_path, "r", encoding="utf-8") as fh:
+    data = yaml.safe_load(fh) or {}
+
+node = {
+    "name": client_name,
+    "type": "vless",
+    "server": server_address,
+    "port": 443,
+    "uuid": uuid,
+    "network": "tcp",
+    "udp": True,
+    "tls": True,
+    "flow": "xtls-rprx-vision",
+    "servername": server_name,
+    "reality-opts": {
+        "public-key": public_key,
+        "short-id": short_id,
+    },
+    "client-fingerprint": "chrome",
+}
+
+data["proxies"] = [node]
+
+groups = data.get("proxy-groups", [])
+group_names = {group.get("name") for group in groups if isinstance(group, dict) and group.get("name")}
+builtin_policies = {
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "PASS",
+    "GLOBAL",
+    "COMPATIBLE",
+}
+
+for group in groups:
+    if not isinstance(group, dict):
+        continue
+
+    proxies = group.get("proxies")
+    if not isinstance(proxies, list):
+        continue
+
+    filtered = []
+    for item in proxies:
+        if item == client_name or item in builtin_policies or item in group_names:
+            if item not in filtered:
+                filtered.append(item)
+
+    if client_name not in filtered and group.get("type") != "relay":
+        filtered.insert(0, client_name)
+
+    if not filtered:
+        filtered = [client_name]
+
+    group["proxies"] = filtered
+
+with open(output_path, "w", encoding="utf-8") as fh:
+    yaml.safe_dump(data, fh, allow_unicode=True, sort_keys=False)
+PYTHON_MIHOMO
+}
+
+copy_shadowrocket_template() {
+  local template_path="$1"
+  local output_path="$2"
+  cp "$template_path" "$output_path"
 }
 
 emit_deploy_script() {
@@ -406,7 +530,7 @@ run_remote_loopback_test() {
 }
 
 render_artifacts() {
-  local vless_name vless_url qr_dep_dir
+  local vless_name vless_url qr_dep_dir mihomo_output shadowrocket_output normalized_base
 
   vless_name="$(urlencode "$CLIENT_NAME")"
   vless_url="vless://${UUID}@${SERVER_ADDRESS}:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SERVER_NAME}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=tcp&headerType=none#${vless_name}"
@@ -434,6 +558,18 @@ EOF
   printf '%s\n' "$vless_url" >"${ARTIFACT_DIR}/shadowrocket-vless.txt"
   printf '%s\n' "$vless_url" >"${ARTIFACT_DIR}/mihomo-vless-share.txt"
 
+  mihomo_output="${ARTIFACT_DIR}/mihomo-vless-reality.yaml"
+  if [[ -n "$MIHOMO_TEMPLATE" && -f "$MIHOMO_TEMPLATE" ]]; then
+    mihomo_output="${ARTIFACT_DIR}/mihomo-full.yaml"
+    generate_mihomo_full_config "$MIHOMO_TEMPLATE" "$mihomo_output" "${ARTIFACT_DIR}/.pyyaml-deps" || true
+  fi
+
+  shadowrocket_output=""
+  if [[ -n "$SHADOWROCKET_TEMPLATE" && -f "$SHADOWROCKET_TEMPLATE" ]]; then
+    shadowrocket_output="${ARTIFACT_DIR}/shadowrocket-full.conf"
+    copy_shadowrocket_template "$SHADOWROCKET_TEMPLATE" "$shadowrocket_output"
+  fi
+
   cat >"${ARTIFACT_DIR}/deployment-summary.txt" <<EOF
 mode=${MODE}
 server=${SERVER_ADDRESS}
@@ -446,15 +582,18 @@ short_id=${SHORT_ID}
 sni=${REALITY_SERVER_NAME}
 dest=${REALITY_DEST}
 backup_path=${BACKUP_PATH}
+mihomo_output=$(basename "$mihomo_output")
+shadowrocket_output=$(basename "$shadowrocket_output")
 EOF
 
   cat >"${ARTIFACT_DIR}/import-guide.txt" <<EOF
 Shadowrocket:
 - Scan shadowrocket-vless-qr.png or open shadowrocket-vless.txt
 - Payload type: vless:// share link
+- Config file: $(if [[ -n "$shadowrocket_output" ]]; then basename "$shadowrocket_output"; else printf '%s' 'not-generated'; fi)
 
 Mihomo / Clash.Meta:
-- Preferred import: mihomo-vless-reality.yaml
+- Preferred import: $(basename "$mihomo_output")
 - Optional QR import for clients that support single-node share links:
   scan mihomo-vless-share-qr.png or open mihomo-vless-share.txt
 
@@ -462,7 +601,20 @@ Notes:
 - The Shadowrocket QR and Mihomo share QR contain the same vless:// payload.
 - Not every Clash-family client supports QR importing a single vless:// share link.
 - YAML import remains the most compatible Mihomo / Clash.Meta method.
+- Shadowrocket rules config and node import are separate concepts. Use the config file together with the node QR/link.
 EOF
+
+  if [[ -n "$PUBLIC_BASE_URL" ]]; then
+    normalized_base="${PUBLIC_BASE_URL%/}"
+
+    if [[ -n "$mihomo_output" ]]; then
+      printf '%s/%s/%s\n' "$normalized_base" "$SAFE_HOST" "$(basename "$mihomo_output")" >"${ARTIFACT_DIR}/mihomo-subscription-url.txt"
+    fi
+
+    if [[ -n "$shadowrocket_output" ]]; then
+      printf '%s/%s/%s\n' "$normalized_base" "$SAFE_HOST" "$(basename "$shadowrocket_output")" >"${ARTIFACT_DIR}/shadowrocket-config-url.txt"
+    fi
+  fi
 
   if [[ "$SKIP_QR_ASSETS" != "1" ]]; then
     log "Generating local QR assets"
@@ -481,18 +633,48 @@ EOF
       "${ARTIFACT_DIR}/mihomo-vless-share-qr" \
       "${ARTIFACT_DIR}/mihomo-vless-share-qr.note.txt" \
       "$qr_dep_dir"
+
+    if [[ -f "${ARTIFACT_DIR}/mihomo-subscription-url.txt" ]]; then
+      maybe_generate_qr_assets \
+        "Mihomo subscription URL" \
+        "$(cat "${ARTIFACT_DIR}/mihomo-subscription-url.txt")" \
+        "${ARTIFACT_DIR}/mihomo-subscription-url-qr" \
+        "${ARTIFACT_DIR}/mihomo-subscription-url-qr.note.txt" \
+        "$qr_dep_dir"
+    fi
+
+    if [[ -f "${ARTIFACT_DIR}/shadowrocket-config-url.txt" ]]; then
+      maybe_generate_qr_assets \
+        "Shadowrocket config URL" \
+        "$(cat "${ARTIFACT_DIR}/shadowrocket-config-url.txt")" \
+        "${ARTIFACT_DIR}/shadowrocket-config-url-qr" \
+        "${ARTIFACT_DIR}/shadowrocket-config-url-qr.note.txt" \
+        "$qr_dep_dir"
+    fi
   fi
 
   log "Artifacts written to ${ARTIFACT_DIR}"
-  printf '\nMihomo file: %s\n' "${ARTIFACT_DIR}/mihomo-vless-reality.yaml"
+  printf '\nMihomo file: %s\n' "$mihomo_output"
   printf 'VLESS URL:   %s\n' "$vless_url"
   printf 'Guide:       %s\n' "${ARTIFACT_DIR}/import-guide.txt"
+  if [[ -n "$shadowrocket_output" ]]; then
+    printf 'Shadowrocket config: %s\n' "$shadowrocket_output"
+  fi
   if [[ "$SKIP_QR_ASSETS" != "1" ]]; then
     printf 'Shadowrocket QR: %s\n' "${ARTIFACT_DIR}/shadowrocket-vless-qr.png"
     printf 'Mihomo QR:       %s\n' "${ARTIFACT_DIR}/mihomo-vless-share-qr.png"
+    if [[ -f "${ARTIFACT_DIR}/mihomo-subscription-url-qr.png" ]]; then
+      printf 'Mihomo sub QR:   %s\n' "${ARTIFACT_DIR}/mihomo-subscription-url-qr.png"
+    fi
+    if [[ -f "${ARTIFACT_DIR}/shadowrocket-config-url-qr.png" ]]; then
+      printf 'Shadowrocket cfg QR: %s\n' "${ARTIFACT_DIR}/shadowrocket-config-url-qr.png"
+    fi
   fi
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_MIHOMO_TEMPLATE="${SCRIPT_DIR}/templates/mihomo-template.yaml"
+DEFAULT_SHADOWROCKET_TEMPLATE="${SCRIPT_DIR}/templates/shadowrocket-default.conf"
 HOST=""
 SSH_USER="root"
 SSH_PORT="22"
@@ -501,6 +683,9 @@ REALITY_SERVER_NAME="www.microsoft.com"
 REALITY_DEST="www.microsoft.com:443"
 CLIENT_NAME="QJ-Reality"
 OUTPUT_DIR="./artifacts"
+MIHOMO_TEMPLATE=""
+SHADOWROCKET_TEMPLATE=""
+PUBLIC_BASE_URL=""
 SKIP_QR_ASSETS="0"
 SKIP_LOOPBACK_TEST="0"
 MODE="local"
@@ -540,6 +725,18 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_DIR="${2:-}"
       shift 2
       ;;
+    --mihomo-template)
+      MIHOMO_TEMPLATE="${2:-}"
+      shift 2
+      ;;
+    --shadowrocket-template)
+      SHADOWROCKET_TEMPLATE="${2:-}"
+      shift 2
+      ;;
+    --public-base-url)
+      PUBLIC_BASE_URL="${2:-}"
+      shift 2
+      ;;
     --skip-qr-assets)
       SKIP_QR_ASSETS="1"
       shift
@@ -557,6 +754,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -z "$MIHOMO_TEMPLATE" && -f "$DEFAULT_MIHOMO_TEMPLATE" ]]; then
+  MIHOMO_TEMPLATE="$DEFAULT_MIHOMO_TEMPLATE"
+fi
+
+if [[ -z "$SHADOWROCKET_TEMPLATE" && -f "$DEFAULT_SHADOWROCKET_TEMPLATE" ]]; then
+  SHADOWROCKET_TEMPLATE="$DEFAULT_SHADOWROCKET_TEMPLATE"
+fi
 
 require_cmd awk
 require_cmd sed

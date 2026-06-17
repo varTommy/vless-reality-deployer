@@ -1,0 +1,322 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: silent
+ipv6: false
+unified-delay: true # 升级测试配置
+
+clash-for-android:
+  append-system-dns: false
+
+tcp-concurrent: true
+
+sniffer:
+  enable: true
+  parse-pure-ip: true
+  sniffing:
+    - tls
+    - http
+  force-dns-mapping: true
+  override-destination: false
+  
+geodata-mode: true
+geodata-loader: standard
+geo-auto-update: false
+geox-url:
+  geoip: "https://gh-proxy.com/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat"
+  geosite: "https://gh-proxy.com/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+  mmdb: "https://gh-proxy.com/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb"
+
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "*.localdomain"
+    - "*.example"
+    - "*.invalid"
+    - "*.localhost"
+    - "*.test"
+    - "*.local"
+    - "*.home.arpa"
+    - time.*.com
+    - time.*.gov
+    - time.*.edu.cn
+    - time.*.apple.com
+    - time1.*.com
+    - time2.*.com
+    - time3.*.com
+    - time4.*.com
+    - time5.*.com
+    - time6.*.com
+    - time7.*.com
+    - ntp.*.com
+    - ntp1.*.com
+    - ntp2.*.com
+    - ntp3.*.com
+    - ntp4.*.com
+    - ntp5.*.com
+    - ntp6.*.com
+    - ntp7.*.com
+    - "*.time.edu.cn"
+    - "*.ntp.org.cn"
+    - +.pool.ntp.org
+    - time1.cloud.tencent.com
+    - stun.*.*
+    - stun.*.*.*
+    - +.stun.*.*
+    - +.stun.*.*.*
+    - +.stun.*.*.*.*
+    - swscan.apple.com
+    - swquery.apple.com
+    - swdownload.apple.com
+    - swcdn.apple.com
+    - swdist.apple.com
+    - mesu.apple.com
+    - music.163.com
+    - "*.music.163.com"
+    - "*.126.net"
+    - musicapi.taihe.com
+    - music.taihe.com
+    - songsearch.kugou.com
+    - trackercdn.kugou.com
+    - "*.kuwo.cn"
+    - api-jooxtt.sanook.com
+    - api.joox.com
+    - joox.com
+    - y.qq.com
+    - "*.y.qq.com"
+    - streamoc.music.tc.qq.com
+    - mobileoc.music.tc.qq.com
+    - isure.stream.qqmusic.qq.com
+    - dl.stream.qqmusic.qq.com
+    - aqqmusic.tc.qq.com
+    - amobile.music.tc.qq.com
+    - localhost.ptlogin2.qq.com
+    - msftconnecttest.com
+    - "*.msftconnecttest.com"
+    - msftncsi.com
+    - "*.msftncsi.com"
+    - "*.xiami.com"
+    - "*.music.migu.cn"
+    - music.migu.cn
+    - +.wotgame.cn
+    - +.wggames.cn
+    - +.wowsgame.cn
+    - +.wargaming.net
+    - "*.*.*.srv.nintendo.net"
+    - "*.*.stun.playstation.net"
+    - xbox.*.*.microsoft.com
+    - "*.*.xboxlive.com"
+    - "*.ipv6.microsoft.com"
+    - teredo.*.*.*
+    - teredo.*.*
+    - speedtest.cros.wr.pvp.net
+    - +.jjvip8.com
+    - www.douyu.com
+    - activityapi.huya.com
+    - activityapi.huya.com.w.cdngslb.com
+    - www.bilibili.com
+    - api.bilibili.com
+    - a.w.bilicdn1.com
+    - "*.ffxiv.com"
+    - localhost.sec.qq.com
+    - +.srv.nintendo.net
+    - +.stun.playstation.net
+    - xbox.*.microsoft.com
+    - xnotify.xboxlive.com
+    - +.battlenet.com.cn
+    - proxy.golang.org
+    - heartbeat.belkin.com
+    - "*.linksys.com"
+    - "*.linksyssmartwifi.com"
+    - "*.router.asus.com"
+    - lens.l.google.com
+    - stun.l.google.com
+    - +.nflxvideo.net
+    - "*.square-enix.com"
+    - "*.finalfantasyxiv.com"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - 223.5.5.5
+  fallback:
+    - https://1.1.1.1/dns-query
+    - https://8.8.8.8/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    ipcidr:
+      - 240.0.0.0/4
+      - 0.0.0.0/32
+  nameserver-policy:
+    "geosite:cn,private":
+      - https://dns.alidns.com/dns-query
+      - 223.5.5.5
+      
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+
+skip-proxy:
+  - 127.0.0.1
+  - ::1
+  - localhost
+  - 0.0.0.0
+  - 192.168.0.0/16
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 100.64.0.0/10
+
+proxies:
+  - name: "QJ-Reality"
+    type: vless
+    server: 64.186.234.20
+    port: 443
+    uuid: 78c08908-08f3-47ce-8cd0-a8a0b603cd4d
+    network: tcp
+    udp: true
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    reality-opts:
+      public-key: 1S2OAOCT597F7yrG2u1bGK24j4cktASFYHdJSSFwPkE
+      short-id: 5617225c30449fa4
+    client-fingerprint: chrome
+
+  - name: "日本直连-1x"
+    type: anytls
+    server: zljp1.youtu2.top
+    port: 16101
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    skip-cert-verify: true
+
+  - name: "专线2.5x-日本1-GPT"
+    type: anytls
+    server: oldzx.youtu2.top
+    port: 30041
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "专线2.5x-日本2-GPT"
+    type: anytls
+    server: oldzx.youtu2.top
+    port: 30042
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "专线2.5x-日本3-GPT"
+    type: anytls
+    server: oldzx.youtu2.top
+    port: 30043
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "专线2.5x-日本4-GPT"
+    type: anytls
+    server: oldzx.youtu2.top
+    port: 30044
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "高速隧道1x-日本1-GPT"
+    type: anytls
+    server: oldsd.youtu2.top
+    port: 34041
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "高速隧道1x-日本2-GPT"
+    type: anytls
+    server: oldsd.youtu2.top
+    port: 34042
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "高速隧道1x-日本3-GPT"
+    type: anytls
+    server: oldsd.youtu2.top
+    port: 34043
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+  - name: "高速隧道1x-日本4-GPT"
+    type: anytls
+    server: oldsd.youtu2.top
+    port: 34044
+    password: 2af44d25-d4e1-4351-af97-75ff7792f48e
+    udp: true
+    sni: s.dydyyd.com
+
+
+proxy-groups:
+  - name: "币安日本"
+    type: fallback
+    proxies:
+      - "日本直连-1x"
+      - "专线2.5x-日本1-GPT"
+      - "专线2.5x-日本2-GPT"
+      - "专线2.5x-日本3-GPT"
+      - "专线2.5x-日本4-GPT"
+      - "高速隧道1x-日本1-GPT"
+      - "高速隧道1x-日本2-GPT"
+      - "高速隧道1x-日本3-GPT"
+      - "高速隧道1x-日本4-GPT"
+    url: "http://www.gstatic.com/generate_204"
+    interval: 300
+
+  - name: "EqualVPN"
+    type: select
+    proxies:
+      - "QJ-Reality"
+      - "DIRECT"
+
+rules:
+  - GEOSITE,category-ads-all,REJECT
+  - GEOIP,PRIVATE,DIRECT,no-resolve
+  - GEOSITE,BINANCE,币安日本
+  - DOMAIN-SUFFIX,browserleaks.com,EqualVPN
+  - DOMAIN-SUFFIX,ipleak.net,EqualVPN
+  - DOMAIN-SUFFIX,dnsleaktest.com,EqualVPN
+  - DST-PORT,25,DIRECT
+  - DST-PORT,110,DIRECT
+  - DST-PORT,143,DIRECT
+  - DST-PORT,465,DIRECT
+  - DST-PORT,587,DIRECT
+  - DST-PORT,993,DIRECT
+  - DST-PORT,995,DIRECT
+  - DOMAIN-SUFFIX,bilibili.com,DIRECT
+  - DOMAIN-SUFFIX,bilivideo.com,DIRECT
+  - DOMAIN-SUFFIX,douyu.com,DIRECT
+  - DOMAIN-SUFFIX,douyucdn.cn,DIRECT
+  - DOMAIN-SUFFIX,gov.cn,DIRECT
+  - DOMAIN-SUFFIX,gov,DIRECT
+  - GEOSITE,GOOGLE,EqualVPN
+  - GEOSITE,YOUTUBE,EqualVPN
+  - GEOSITE,TELEGRAM,EqualVPN
+  - GEOSITE,NETFLIX,EqualVPN
+  - GEOSITE,CN,DIRECT
+  - GEOIP,CN,DIRECT
+  - MATCH,EqualVPN
+

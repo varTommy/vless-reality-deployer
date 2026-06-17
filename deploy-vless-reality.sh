@@ -15,6 +15,7 @@ Options:
   --dest <host:port>            REALITY dest. Default: www.microsoft.com:443
   --client-name <name>          Node name in generated outputs. Default: QJ-Reality
   --output-dir <dir>            Local directory for generated files. Default: ./artifacts
+  --skip-qr-assets              Skip local QR code generation.
   --skip-loopback-test          Skip remote loopback proxy verification.
   --help                        Show this help.
 
@@ -62,6 +63,87 @@ urlencode() {
   printf '%s' "$output"
 }
 
+generate_qr_with_qrencode() {
+  local payload="$1"
+  local png_path="$2"
+  local svg_path="$3"
+  local terminal_path="$4"
+
+  qrencode -o "$png_path" -s 8 -m 2 "$payload"
+  qrencode -o "$svg_path" -t SVG "$payload"
+  qrencode -o "$terminal_path" -t ANSIUTF8 "$payload"
+}
+
+generate_qr_with_python() {
+  local payload="$1"
+  local png_path="$2"
+  local svg_path="$3"
+  local dep_dir="$4"
+
+  rm -rf "$dep_dir"
+  mkdir -p "$dep_dir"
+
+  python3 -m pip install --disable-pip-version-check --quiet --target "$dep_dir" 'qrcode[pil]' >/dev/null 2>&1
+
+  PYTHONPATH="$dep_dir" python3 - "$payload" "$png_path" "$svg_path" <<'PYTHON_QR'
+import sys
+import qrcode
+import qrcode.image.svg
+
+payload, png_path, svg_path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+png_qr = qrcode.QRCode(border=2, box_size=12)
+png_qr.add_data(payload)
+png_qr.make(fit=True)
+png_img = png_qr.make_image(fill_color="black", back_color="white")
+png_img.save(png_path)
+
+svg_factory = qrcode.image.svg.SvgPathImage
+svg_qr = qrcode.QRCode(border=2, box_size=12, image_factory=svg_factory)
+svg_qr.add_data(payload)
+svg_qr.make(fit=True)
+svg_img = svg_qr.make_image()
+svg_img.save(svg_path)
+PYTHON_QR
+}
+
+maybe_generate_qr_assets() {
+  local label="$1"
+  local payload="$2"
+  local base_path="$3"
+  local terminal_note_path="$4"
+  local dep_dir="$5"
+  local png_path="${base_path}.png"
+  local svg_path="${base_path}.svg"
+  local terminal_path="${base_path}.terminal.txt"
+
+  if command -v qrencode >/dev/null 2>&1; then
+    generate_qr_with_qrencode "$payload" "$png_path" "$svg_path" "$terminal_path"
+    return 0
+  fi
+
+  if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
+    if generate_qr_with_python "$payload" "$png_path" "$svg_path" "$dep_dir"; then
+      cat >"$terminal_note_path" <<EOF
+${label} QR assets generated locally with Python:
+- $(basename "$png_path")
+- $(basename "$svg_path")
+EOF
+      return 0
+    fi
+  fi
+
+  cat >"$terminal_note_path" <<EOF
+Unable to generate ${label} QR assets automatically on this machine.
+The payload is still available in the corresponding .txt file.
+
+To enable local QR generation next time, install one of:
+- qrencode
+- python3 + pip
+EOF
+  return 1
+}
+
 HOST=""
 SSH_USER="root"
 SSH_PORT="22"
@@ -70,6 +152,7 @@ REALITY_SERVER_NAME="www.microsoft.com"
 REALITY_DEST="www.microsoft.com:443"
 CLIENT_NAME="QJ-Reality"
 OUTPUT_DIR="./artifacts"
+SKIP_QR_ASSETS="0"
 SKIP_LOOPBACK_TEST="0"
 
 while [[ $# -gt 0 ]]; do
@@ -105,6 +188,10 @@ while [[ $# -gt 0 ]]; do
     --output-dir)
       OUTPUT_DIR="${2:-}"
       shift 2
+      ;;
+    --skip-qr-assets)
+      SKIP_QR_ASSETS="1"
+      shift
       ;;
     --skip-loopback-test)
       SKIP_LOOPBACK_TEST="1"
@@ -288,6 +375,8 @@ proxies:
 EOF
 
 printf '%s\n' "$VLESS_URL" >"${ARTIFACT_DIR}/vless-reality.txt"
+printf '%s\n' "$VLESS_URL" >"${ARTIFACT_DIR}/shadowrocket-vless.txt"
+printf '%s\n' "$VLESS_URL" >"${ARTIFACT_DIR}/mihomo-vless-share.txt"
 
 cat >"${ARTIFACT_DIR}/deployment-summary.txt" <<EOF
 server=${SERVER_ADDRESS}
@@ -300,6 +389,22 @@ short_id=${SHORT_ID}
 sni=${REALITY_SERVER_NAME}
 dest=${REALITY_DEST}
 backup_path=${BACKUP_PATH}
+EOF
+
+cat >"${ARTIFACT_DIR}/import-guide.txt" <<EOF
+Shadowrocket:
+- Scan shadowrocket-vless-qr.png or open shadowrocket-vless.txt
+- Payload type: vless:// share link
+
+Mihomo / Clash.Meta:
+- Preferred import: mihomo-vless-reality.yaml
+- Optional QR import for clients that support single-node share links:
+  scan mihomo-vless-share-qr.png or open mihomo-vless-share.txt
+
+Notes:
+- The Shadowrocket QR and Mihomo share QR contain the same vless:// payload.
+- Not every Clash-family client supports QR importing a single vless:// share link.
+- YAML import remains the most compatible Mihomo / Clash.Meta method.
 EOF
 
 log "Verifying xray status and port 443"
@@ -373,6 +478,29 @@ REMOTE_TEST
   printf '%s\n' "$LOOPBACK_OUTPUT" >"${ARTIFACT_DIR}/loopback-test.txt"
 fi
 
+if [[ "$SKIP_QR_ASSETS" != "1" ]]; then
+  log "Generating local QR assets"
+  QR_DEP_DIR="${ARTIFACT_DIR}/.qr-python-deps"
+  maybe_generate_qr_assets \
+    "Shadowrocket VLESS" \
+    "$VLESS_URL" \
+    "${ARTIFACT_DIR}/shadowrocket-vless-qr" \
+    "${ARTIFACT_DIR}/shadowrocket-vless-qr.note.txt" \
+    "$QR_DEP_DIR"
+
+  maybe_generate_qr_assets \
+    "Mihomo share link" \
+    "$VLESS_URL" \
+    "${ARTIFACT_DIR}/mihomo-vless-share-qr" \
+    "${ARTIFACT_DIR}/mihomo-vless-share-qr.note.txt" \
+    "$QR_DEP_DIR"
+fi
+
 log "Artifacts written to ${ARTIFACT_DIR}"
 printf '\nMihomo file: %s\n' "${ARTIFACT_DIR}/mihomo-vless-reality.yaml"
 printf 'VLESS URL:   %s\n' "$VLESS_URL"
+printf 'Guide:       %s\n' "${ARTIFACT_DIR}/import-guide.txt"
+if [[ "$SKIP_QR_ASSETS" != "1" ]]; then
+  printf 'Shadowrocket QR: %s\n' "${ARTIFACT_DIR}/shadowrocket-vless-qr.png"
+  printf 'Mihomo QR:       %s\n' "${ARTIFACT_DIR}/mihomo-vless-share-qr.png"
+fi

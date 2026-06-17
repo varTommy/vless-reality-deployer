@@ -4,6 +4,8 @@
 
 - `Mihomo / Clash.Meta` 可直接导入的 YAML 节点
 - `vless://` 分享链接
+- `Shadowrocket` 可扫码的 `vless://` 二维码
+- `Mihomo` 单节点分享二维码
 - 一份部署摘要和可选的回环测试结果
 
 ## 功能
@@ -17,11 +19,13 @@
 - 自动写入 `Xray` 配置并启动 `xray.service`
 - 自动把服务进程切换为专用 `xray` 系统用户
 - 本地保存客户端配置，默认输出到 `artifacts/<host>/`
+- 优先在本地生成二维码图片，不把节点发到第三方在线二维码服务
 - 默认执行一次远程回环测试，确认节点不只是“启动成功”，而是真能出站
 
 ## 要求
 
 - 本地环境：`bash`、`ssh`
+- 如需自动生成二维码图片，建议本地有 `qrencode`，或者 `python3 + pip`
 - 远程环境：Debian/Ubuntu 系 Linux，支持 `systemd`
 - 远程账户建议使用 `root`
 
@@ -40,6 +44,7 @@ chmod +x ./deploy-vless-reality.sh
 - `--dest www.microsoft.com:443`
 - `--client-name QJ-Reality`
 - `--output-dir ./artifacts`
+- 默认会尝试生成二维码图片
 
 ## 常见用法
 
@@ -57,6 +62,12 @@ chmod +x ./deploy-vless-reality.sh
 ./deploy-vless-reality.sh --host 64.186.234.20 --skip-loopback-test
 ```
 
+如果你不想在本地生成二维码文件：
+
+```bash
+./deploy-vless-reality.sh --host 64.186.234.20 --skip-qr-assets
+```
+
 如果节点对外地址和 SSH 地址不同：
 
 ```bash
@@ -71,8 +82,29 @@ chmod +x ./deploy-vless-reality.sh
 
 - `mihomo-vless-reality.yaml`
 - `vless-reality.txt`
+- `shadowrocket-vless.txt`
+- `shadowrocket-vless-qr.png`
+- `shadowrocket-vless-qr.svg`
+- `mihomo-vless-share.txt`
+- `mihomo-vless-share-qr.png`
+- `mihomo-vless-share-qr.svg`
+- `import-guide.txt`
 - `deployment-summary.txt`
 - `loopback-test.txt`（未使用 `--skip-loopback-test` 时）
+
+## 导入说明
+
+- `Shadowrocket`
+  - 最直接的方式是扫描 `shadowrocket-vless-qr.png`
+  - 或者手动导入 `shadowrocket-vless.txt` 里的 `vless://` 链接
+- `Mihomo / Clash.Meta`
+  - 最稳的方式是导入 `mihomo-vless-reality.yaml`
+  - 部分客户端也支持扫描 `mihomo-vless-share-qr.png` 导入单节点分享链接
+
+注意：
+
+- `Shadowrocket` 二维码和 `Mihomo` 分享二维码，本质上都是同一个 `vless://` 链接。
+- 并不是所有 `Clash` 系客户端都支持扫描单个 `vless://` 节点，所以 `YAML` 仍然是最兼容的导入方式。
 
 ## GitHub 推送
 
